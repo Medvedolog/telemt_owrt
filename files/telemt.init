@@ -1110,7 +1110,7 @@ start_service() {
 
     local port auto_fw
     config_get port general port "8443"
-    config_get_bool auto_fw general auto_fw 1
+    config_get_bool auto_fw general auto_fw 0
 
     procd_open_instance
     procd_set_param command "$PROG" "$CONF"
@@ -1138,6 +1138,21 @@ start_service() {
 }
 
 # ------------------------------------------------------------------------------
+# Only inspect this service's procd data. A manually opened port is unrelated.
+wan_rule_matches() {
+    local auto_fw port state actual
+    config_get_bool auto_fw general auto_fw 0
+    config_get port general port "8443"
+    state=$(ubus -t 3 call service list '{"name":"telemt"}' 2>/dev/null) || return 1
+    [ "$(jsonfilter -s "$state" -e '@.telemt.instances.*.running')" = true ] || return 1
+    actual=$(jsonfilter -s "$state" -e '@.telemt.instances.*.data.firewall[@.name="Allow-Telemt-Magic"].dest_port')
+    if [ "$auto_fw" -eq 1 ]; then
+        [ "$actual" = "$port" ]
+    else
+        [ -z "$actual" ]
+    fi
+}
+
 reload_service() {
     # If manual stop flag is set, don't reload — user explicitly stopped the service.
     if [ -f "$MANUAL_STOP" ]; then
@@ -1166,16 +1181,18 @@ reload_service() {
     sed -n '1,/^# --- DYNAMIC CONFIG ---/p' "$CONF" 2>/dev/null > /tmp/etc/telemt_core.old
     sed -n '1,/^# --- DYNAMIC CONFIG ---/p' "$NEW_CONF"          > /tmp/etc/telemt_core.new
 
-    if cmp -s /tmp/etc/telemt_core.old /tmp/etc/telemt_core.new; then
+    local rc=0
+    if cmp -s /tmp/etc/telemt_core.old /tmp/etc/telemt_core.new && wan_rule_matches; then
         mv "$NEW_CONF" "$CONF"
         logger -t telemt "Init: Hot-reload (users/upstreams only, no restart)."
     else
         rm -f "$NEW_CONF"
-        logger -t telemt "Init: Core settings changed. Hard restart."
-        restart
+        logger -t telemt "Init: Core settings or managed WAN rule changed. Restarting Telemt."
+        restart || rc=$?
     fi
 
     rm -f /tmp/etc/telemt_core.old /tmp/etc/telemt_core.new
+    return "$rc"
 }
 
 # ------------------------------------------------------------------------------

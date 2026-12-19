@@ -89,4 +89,5 @@ grep -q "option decoy_fasttrack_mode 'off'" files/telemt.config
 grep -q "option http_connection_capacity_action 'drop'" files/telemt.config
 grep -q "option me_reinit_max_concurrency '2'" files/telemt.config
 
+sh tools/check-wan.sh
 echo 'source contracts ok'

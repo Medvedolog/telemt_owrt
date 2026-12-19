@@ -19,7 +19,8 @@ elif [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
 else
     VERSION="$(tr -d '[:space:]' < "$ROOT/version.txt")"
     # Explicit RC build branches keep deterministic package revisions.
-    case "${GITHUB_HEAD_REF:-}" in
+    case "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" in
+        hotfix/wan-44-r2) VERSION="${VERSION}-2" ;;
         release/telemt-3.5.16-rc1) VERSION="${VERSION}-1" ;;
     esac
 fi
