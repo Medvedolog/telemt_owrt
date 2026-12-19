@@ -23,6 +23,7 @@ for ipk in dist/*/telemt_*.ipk; do
 
     grep -qx "Version: $PKG_VERSION" "$d/control/control" || { echo "wrong Version in $ipk" >&2; exit 1; }
 
+    test -s "$d/data/usr/libexec/telemt-listeners.uc" || exit 1
     for f in ./usr/bin/telemt ./etc/init.d/telemt ./usr/libexec/telemt-web-check \
              ./usr/libexec/telemt-web-frontend ./usr/libexec/telemt-web-nginx \
              ./etc/hotplug.d/acme/95-telemt-web-haproxy; do

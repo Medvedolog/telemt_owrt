@@ -40,6 +40,7 @@ for arch in aarch64_generic aarch64_cortex-a53 x86_64; do
     if [ "$arch" = x86_64 ]; then bin="$X86_64_BIN"; else bin="$AARCH64_BIN"; fi
     install -m 0755 "$bin" "$root/usr/bin/telemt"
 
+    install -m 0644 "$ROOT/files/telemt-listeners.uc" "$root/usr/libexec/telemt-listeners.uc"
     norm "$ROOT/files/telemt.init"                 > "$root/etc/init.d/telemt"
     norm "$ROOT/files/telemt-web-check"            > "$root/usr/libexec/telemt-web-check"
     norm "$ROOT/files/telemt-web-frontend"         > "$root/usr/libexec/telemt-web-frontend"

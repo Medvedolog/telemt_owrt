@@ -90,4 +90,5 @@ grep -q "option http_connection_capacity_action 'drop'" files/telemt.config
 grep -q "option me_reinit_max_concurrency '2'" files/telemt.config
 
 sh tools/check-wan.sh
+if command -v ucode >/dev/null; then sh tools/check-listeners.sh; fi
 echo 'source contracts ok'

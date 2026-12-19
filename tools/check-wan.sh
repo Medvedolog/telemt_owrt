@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 sed "s|/tmp/etc/|$tmp/|g" files/telemt.init > "$tmp/init"
 extra_command() { :; }
 . "$tmp/init"
+WAN_ELIGIBLE=1
 MANUAL_STOP="$tmp/stopped"
 config_load() { :; }
 logger() { :; }
@@ -40,6 +41,9 @@ check 1 '' restart
 check 1 8443 hot
 check 1 9443 restart
 check 0 '' hot
+WAN_ELIGIBLE=0
+check 1 8443 restart
+check 1 '' hot
 touch "$MANUAL_STOP"
 check 1 '' hot
 grep -q "option auto_fw '0'" files/telemt.config
