@@ -20,6 +20,7 @@ else
     VERSION="$(tr -d '[:space:]' < "$ROOT/version.txt")"
     # Explicit RC build branches keep deterministic package revisions.
     case "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" in
+        test/telemt-3.5.16-r4) VERSION="${VERSION}-4" ;;
         test/telemt-3.5.16-r3) VERSION="${VERSION}-3" ;;
         hotfix/wan-44-r2) VERSION="${VERSION}-2" ;;
         release/telemt-3.5.16-rc1) VERSION="${VERSION}-1" ;;

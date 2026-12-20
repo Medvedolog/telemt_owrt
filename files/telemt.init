@@ -153,7 +153,7 @@ generate_toml() {
     # directory and only replace the target with a single atomic rename.
     mkdir -p /tmp/etc /var/etc
 
-    rm -f /var/etc/telemt.toml
+    # /var may point to /tmp. Keep the live TOML until reload compares both files.
 
     target_dir="$(dirname "$target_file")"
     target_base="$(basename "$target_file")"
