@@ -37,7 +37,7 @@ sources -> build -> verify -> release
 
 - `sources` — `tools/check-sources.sh`: синтаксис shell и контракты генератора/UCI/WEB;
 - `build` — сборка бинарников, `tools/stage.sh`, `owfeed plan/check/build`, затем `tools/check-package.sh` разбирает IPK каждой архитектуры;
-- `verify` — `owlab`: ставит x86_64-пакет на OpenWrt 25.12.5 (APK) и 24.10.8 (IPK), проверяет файлы, версию бинарника и миграцию UCI (`postinst`). aarch64-пакеты проверяются структурно в `build`;
+- `verify` — `owlab`: ставит x86_64-пакет на OpenWrt 25.12.7 (APK) и 24.10.8 (IPK), проверяет файлы, версию бинарника и миграцию UCI (`postinst`). aarch64-пакеты проверяются структурно в `build`;
 - `release` — только для тега, после build+verify: reusable workflow owfeed подписывает пакеты и manifest и публикует GitHub Release.
 
 В build/verify секретов нет; они доступны только job `release`.
