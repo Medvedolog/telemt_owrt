@@ -3,6 +3,13 @@
 Формат версии пакета / package version: `X.Y.Z-rN`, где `X.Y.Z` — версия upstream Telemt, `rN` — ревизия упаковки.
 `X.Y.Z-rN`: `X.Y.Z` is the upstream Telemt version, `rN` is the packaging revision.
 
+## 3.5.16-r5 — TEST BUILD
+
+- Исправлено [#54](https://github.com/Medvedolog/luci-app-telemt/issues/54). При изменении исходящих прокси, их веса, переходе Direct ↔ SOCKS5 и смене публичного порта Telemt перезапускается. Спасибо geser2008 за диагностику и проверку на AX6000.
+- **Перед обновлением проверьте Enable All Cascades.** Если переключатель выключен, трафик теперь идёт напрямую. Список прокси сохраняется. При отсутствии опции сохраняется поведение r4.
+- Пользователи и квоты применяются без перезапуска. Для проверки используйте [LuCI 3.5.16-r5](https://github.com/Medvedolog/luci-app-telemt/releases/tag/telemt-3.5.16-r5) и Control API. Изменений в Diagnostics нет.
+- Test build. Changes to effective upstreams and the public endpoint require a restart. Disabling the master switch selects Direct. Check this setting before upgrading. User quotas remain hot-reloadable.
+
 ## 3.5.16-r4 — TEST BUILD (Medvedolog/luci-app-telemt#46)
 
 - Core для LuCI 3.5.16-r3. Генератор сохраняет рабочий TOML до сравнения, в том числе при /var → /tmp. Спасибо Диме за воспроизведение и проверку на AX6000.

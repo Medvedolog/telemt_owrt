@@ -23,6 +23,10 @@ config_get() {
 }
 config_get_bool() { config_get "$@"; }
 config_foreach() {
+    if [ "$2" = upstream ] && [ "${fixtures:-0}" = 1 ]; then
+        "$1" first || :
+        "$1" second || :
+    fi
     if [ "$2" = user ]; then
         "$1" original || :
         if [ "$extra" = 1 ]; then "$1" temporary || :; fi
@@ -64,6 +68,51 @@ grep -q '^temporary = "' "$CONF"
 extra=0
 check 0 '' hot
 cmp "$root/original" "$CONF"
+# #54: the stub records restart. Regenerate the live file as start_service would.
+apply_change() {
+    check 0 '' "$1"
+    if [ "$1" = restart ]; then generate_toml "$CONF"; fi
+}
+fixtures=1
+CONFIG_first_type=socks5 CONFIG_first_address=127.0.0.1:2010
+CONFIG_second_type=socks5 CONFIG_second_address=127.0.0.1:2020
+CONFIG_second_enabled=0
+# Missing master option must preserve cascades configured before r5.
+apply_change restart
+grep -q '^type = "socks5"$' "$CONF"
+CONFIG_general_enable_upstreams=1
+apply_change hot
+CONFIG_second_enabled=1
+apply_change restart
+[ "$(grep -c '^type = "socks5"$' "$CONF")" = 2 ]
+CONFIG_first_weight=15
+apply_change restart
+CONFIG_original_data_quota=2
+apply_change hot
+grep -q '^original = 2147483648$' "$CONF"
+CONFIG_original_data_quota=''
+apply_change hot
+! grep -q '^original = 2147483648$' "$CONF" || exit 1
+CONFIG_general_enable_upstreams=0
+apply_change restart
+cmp "$root/original" "$CONF"
+CONFIG_first_address=127.0.0.1:2110
+apply_change hot
+cmp "$root/original" "$CONF"
+CONFIG_general_enable_upstreams=1
+apply_change restart
+grep -q '127.0.0.1:2110' "$CONF"
+CONFIG_second_enabled=0
+apply_change restart
+CONFIG_first_enabled=0
+apply_change restart
+cmp "$root/original" "$CONF"
+CONFIG_general_public_port=9443
+apply_change restart
+CONFIG_general_public_port=''
+apply_change restart
+cmp "$root/original" "$CONF"
+echo 'Upstreams, master switch, quotas and public port passed'
 CONFIG_general_metrics_port=8443
 if reload_service; then echo "Invalid config accepted"; exit 1; fi
 cmp "$root/original" "$CONF"

@@ -1024,7 +1024,12 @@ TOML
         fi
         has_upstreams=1
     }
-    config_foreach handle_upstream upstream
+    # Match LuCI's default for older configurations without the master flag.
+    local enable_upstreams
+    config_get_bool enable_upstreams general enable_upstreams 1
+    if [ "$enable_upstreams" -eq 1 ]; then
+        config_foreach handle_upstream upstream
+    fi
 
     # Fallback: always ensure at least one direct upstream exists
     if [ "$has_upstreams" -eq 0 ]; then
@@ -1185,6 +1190,15 @@ wan_rule_matches() {
     fi
 }
 
+restart_fields() {
+    sed -n '1,/^# --- DYNAMIC CONFIG ---/p
+        /^\[general\.links\]$/,/^\[access\.users\]$/ {
+            /^public_host = /p
+            /^public_port = /p
+        }
+        /^\[\[upstreams\]\]$/,$p' "$1"
+}
+
 reload_service() {
     # If manual stop flag is set, don't reload — user explicitly stopped the service.
     if [ -f "$MANUAL_STOP" ]; then
@@ -1210,16 +1224,19 @@ reload_service() {
     fi
     chmod 600 "$NEW_CONF"
 
-    sed -n '1,/^# --- DYNAMIC CONFIG ---/p' "$CONF" 2>/dev/null > /tmp/etc/telemt_core.old
-    sed -n '1,/^# --- DYNAMIC CONFIG ---/p' "$NEW_CONF"          > /tmp/etc/telemt_core.new
-
+    # Telemt 3.5.16 does not overlay upstreams or the advertised endpoint.
+    # The generator emits [[upstreams]] last. Compare the entire tail (#54).
     local rc=0
-    if cmp -s /tmp/etc/telemt_core.old /tmp/etc/telemt_core.new && wan_rule_matches; then
-        mv "$NEW_CONF" "$CONF"
-        logger -t telemt "Init: Hot-reload (users/upstreams only, no restart)."
+    if restart_fields "$CONF" > /tmp/etc/telemt_core.old 2>/dev/null &&
+       restart_fields "$NEW_CONF" > /tmp/etc/telemt_core.new &&
+       cmp -s /tmp/etc/telemt_core.old /tmp/etc/telemt_core.new && wan_rule_matches; then
+        mv "$NEW_CONF" "$CONF" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            logger -t telemt "Init: Hot-reload (users/links only, no restart)."
+        fi
     else
         rm -f "$NEW_CONF"
-        logger -t telemt "Init: Core settings or managed WAN rule changed. Restarting Telemt."
+        logger -t telemt "Init: Core settings, upstreams or managed WAN rule changed. Restarting Telemt."
         restart || rc=$?
     fi
 
