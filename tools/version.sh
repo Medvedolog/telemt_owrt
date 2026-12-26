@@ -1,8 +1,8 @@
 #!/bin/sh
 # Resolve the release version. Prints two shell assignments:
 #
-#   BASE_VERSION=3.5.16      upstream Telemt version (the tag of telemt/telemt to build)
-#   PKG_VERSION=3.5.16-r1    package version handed to owfeed
+#   BASE_VERSION=3.5.17      upstream Telemt version (the tag of telemt/telemt to build)
+#   PKG_VERSION=3.5.17-r1    package version handed to owfeed
 #
 # Source: an explicit argument, else the git tag being built, else version.txt.
 #   X.Y.Z    -> X.Y.Z-r1        X.Y.Z-N  -> X.Y.Z-rN        X.Y.Z-rN -> as given
@@ -20,6 +20,7 @@ else
     VERSION="$(tr -d '[:space:]' < "$ROOT/version.txt")"
     # Explicit RC build branches keep deterministic package revisions.
     case "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" in
+        test/telemt-3.5.17-r1) VERSION="${VERSION}-1" ;;
         test/telemt-3.5.16-r5) VERSION="${VERSION}-5" ;;
         test/telemt-3.5.16-r4) VERSION="${VERSION}-4" ;;
         test/telemt-3.5.16-r3) VERSION="${VERSION}-3" ;;

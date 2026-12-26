@@ -3,6 +3,13 @@
 Формат версии пакета / package version: `X.Y.Z-rN`, где `X.Y.Z` — версия upstream Telemt, `rN` — ревизия упаковки.
 `X.Y.Z-rN`: `X.Y.Z` is the upstream Telemt version, `rN` is the packaging revision.
 
+## 3.5.17-r1 — TEST BUILD
+
+- Telemt [3.5.17 Mauerfall](https://github.com/telemt/telemt/releases/tag/3.5.17). Control API reports saved and published settings via GET /v1/config/state.
+- Сохранены исправления r2–r5 для WAN, слушателей, перезагрузки конфигурации и каскадов. UCI остаётся источником настроек. При выключенном Enable All Cascades используется Direct.
+- Перед обновлением сохраните /etc/config/telemt и проверьте переключатель каскадов. Для теста на роутере проверьте Direct ↔ SOCKS5, квоты и работу WEB. Control API оставьте на loopback.
+- OpenWrt 24.10 IPK / 25.12 APK. Test build, not stable.
+
 ## 3.5.16-r5 — TEST BUILD
 
 - Исправлено [#54](https://github.com/Medvedolog/luci-app-telemt/issues/54). При изменении исходящих прокси, их веса, переходе Direct ↔ SOCKS5 и смене публичного порта Telemt перезапускается. Спасибо geser2008 за диагностику и проверку на AX6000.

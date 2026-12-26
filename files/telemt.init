@@ -1224,7 +1224,7 @@ reload_service() {
     fi
     chmod 600 "$NEW_CONF"
 
-    # Telemt 3.5.16 does not overlay upstreams or the advertised endpoint.
+    # Telemt 3.5.17 does not overlay upstreams or the advertised endpoint.
     # The generator emits [[upstreams]] last. Compare the entire tail (#54).
     local rc=0
     if restart_fields "$CONF" > /tmp/etc/telemt_core.old 2>/dev/null &&
