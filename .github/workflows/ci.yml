@@ -99,9 +99,9 @@ jobs:
           curl -fsSL "https://github.com/cross-rs/cross/releases/download/${CROSS_TAG}/cross-x86_64-unknown-linux-musl.tar.gz" | tar -xz
           sudo install -m 0755 cross /usr/local/bin/cross
 
-      - uses: owfeed/owfeed/setup@v0.5.1
+      - uses: owfeed/owfeed/setup@12e90d8ce1f6ff82b844bfbaf90f6c95c7380693 # v0.5.9
         with:
-          version: v0.5.1
+          version: v0.5.9
 
       - name: Build aarch64 Telemt (locked, size-optimised, UPX)
         run: |
@@ -145,6 +145,7 @@ jobs:
 
       - run: owfeed plan
       - run: owfeed check
+        timeout-minutes: 15
       - run: owfeed build
       - run: sh tools/check-package.sh
 
@@ -171,10 +172,10 @@ jobs:
           name: owfeed-packages
           path: dist/
 
-      - uses: owfeed/owfeed/setup@v0.5.1
+      - uses: owfeed/owfeed/setup@12e90d8ce1f6ff82b844bfbaf90f6c95c7380693 # v0.5.9
         if: needs.sources.outputs.reuse == 'true'
         with:
-          version: v0.5.1
+          version: v0.5.9
       - name: Verify the signed 3.5.17-r1 packages before installation
         if: needs.sources.outputs.reuse == 'true'
         env:
