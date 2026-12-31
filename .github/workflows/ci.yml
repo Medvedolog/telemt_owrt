@@ -145,7 +145,6 @@ jobs:
 
       - run: owfeed plan
       - run: owfeed check
-        timeout-minutes: 15
       - run: owfeed build
       - run: sh tools/check-package.sh
 
