@@ -3,6 +3,11 @@
 Формат версии пакета / package version: `X.Y.Z-rN`, где `X.Y.Z` — версия upstream Telemt, `rN` — ревизия упаковки.
 `X.Y.Z-rN`: `X.Y.Z` is the upstream Telemt version, `rN` is the packaging revision.
 
+## 3.5.18-r1 — TEST BUILD
+
+- Upstream 3.5.18, обновлён генератор TOML. Некорректный префикс MSS останавливает применение настроек и сохраняет действующий TOML.
+- Optional server.client_mss_prefix. Existing configurations retain their defaults. Check HAProxy, Direct ↔ SOCKS5, WEB and user quotas on the router.
+
 ## 3.5.17-r1 — TEST BUILD
 
 - Telemt [3.5.17 Mauerfall](https://github.com/telemt/telemt/releases/tag/3.5.17). Control API reports saved and published settings via GET /v1/config/state.

@@ -23,6 +23,8 @@ config_get() {
 }
 config_get_bool() { config_get "$@"; }
 config_foreach() {
+    if [ "$2" = web_vhost ]; then "$1" site; fi
+    if [ "$2" = web_profile ] && [ "${profile:-0}" = 1 ]; then "$1" binding; fi
     if [ "$2" = upstream ] && [ "${fixtures:-0}" = 1 ]; then
         "$1" first || :
         "$1" second || :
@@ -113,6 +115,39 @@ CONFIG_general_public_port=''
 apply_change restart
 cmp "$root/original" "$CONF"
 echo 'Upstreams, master switch, quotas and public port passed'
+for prefix in full server-hello 1 65535; do
+    CONFIG_general_client_mss_prefix=$prefix
+    apply_change restart
+    grep -Fxq "client_mss_prefix = \"$prefix\"" "$CONF"
+done
+CONFIG_general_client_mss_prefix=''
+apply_change restart
+cmp "$root/original" "$CONF"
+for prefix in 0 65536 invalid '1"'; do
+    CONFIG_general_client_mss_prefix=$prefix
+    if reload_service; then echo "Invalid MSS prefix accepted"; exit 1; fi
+    cmp "$root/original" "$CONF"
+done
+CONFIG_general_client_mss_prefix=''
+echo 'MSS prefix tests passed'
+# Deleting the final binding must retire the WEB listener. Dangling
+# references must still fail validation, preserving the previous TOML.
+telemt_ver_ge() { return 0; }
+CONFIG_web_enabled=1 CONFIG_site_host=example.org
+CONFIG_site_public_addr=192.0.2.1:443 CONFIG_site_decoy_upstream=http://127.0.0.1:8080
+CONFIG_binding_vhost=site CONFIG_binding_user=original CONFIG_original_TYPE=user
+profile=1
+generate_toml "$CONF"
+grep -Fxq '[[web.vhosts.profiles]]' "$CONF"
+cp "$CONF" "$root/with-web"
+CONFIG_binding_user=absent
+if reload_service; then echo "Missing user accepted"; exit 1; fi
+cmp "$root/with-web" "$CONF"
+profile=0
+generate_toml "$CONF"
+cmp "$root/original" "$CONF"
+echo 'WEB binding lifecycle passed'
+CONFIG_web_enabled=0
 CONFIG_general_metrics_port=8443
 if reload_service; then echo "Invalid config accepted"; exit 1; fi
 cmp "$root/original" "$CONF"

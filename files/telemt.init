@@ -184,7 +184,7 @@ generate_toml() {
     local desync_all mask_proxy_protocol mask_port mask_host
     local metrics_listen_addr api_listen_addr
     # 3.4.18 additions
-    local client_mss mask_dynamic
+    local client_mss client_mss_prefix mask_dynamic
     local direct_relay_buffer_budget_max_mib direct_relay_buffer_budget_max_bytes
     # 3.5.6 WEB core + vhosts/profiles
     local web_enabled web_runtime_enabled web_listener_enabled web_ip web_port web_client_ip_source web_carrier
@@ -518,8 +518,7 @@ TOML
             config_foreach handle_web_profile web_profile
 
             if [ "$web_profiles_configured" -eq 0 ]; then
-                logger -t telemt "Init: WEB vhost '$vh_name' has no enabled profiles"
-                web_generation_error=1
+                logger -t telemt "Init: WEB vhost '$vh_name' has no enabled profiles, omitting it"
             elif [ "$web_profiles_active" -eq 0 ]; then
                 logger -t telemt "Init: WEB vhost '$vh_name' has no active profiles; omitting it until a shared user is enabled"
             elif [ "$web_generation_error" -eq 0 ]; then
@@ -557,7 +556,7 @@ TOML
         if [ "$web_active_vhost_count" -gt 0 ]; then
             web_runtime_enabled=1
         else
-            logger -t telemt "Init: WEB configured but all shared-user profiles are disabled; runtime WEB remains off"
+            logger -t telemt "Init: WEB configured but no active profiles remain; runtime WEB remains off"
         fi
     fi
 
@@ -614,6 +613,16 @@ TOML
                [ -n "$client_mss" ] && logger -t telemt "Init: invalid client_mss '$client_mss', ignoring"
                client_mss=""
            } ;;
+    esac
+
+    config_get client_mss_prefix general client_mss_prefix ""
+    case "$client_mss_prefix" in
+        ""|full|server-hello) ;;
+        *[!0-9]*|??????*) logger -t telemt "Invalid client_mss_prefix"; cleanup_tmp; return 1 ;;
+        *) [ "$client_mss_prefix" -ge 1 ] && [ "$client_mss_prefix" -le 65535 ] || {
+            logger -t telemt "client_mss_prefix outside 1..65535"
+            cleanup_tmp; return 1
+        } ;;
     esac
 
     # --- 3.4.18: mask_dynamic ([censorship]) ---
@@ -815,6 +824,7 @@ metrics_whitelist = [$wl_toml]
 TOML
 
     # 3.4.18: global client-facing MSS. Omit when empty so kernel default stays.
+    [ -z "$client_mss_prefix" ] || printf 'client_mss_prefix = "%s"\n' "$client_mss_prefix" >> "$TMP_CONF"
     [ -n "$client_mss" ] && echo "client_mss = \"$client_mss\"" >> "$TMP_CONF"
 
     if [ "$pp4" = 1 ] || [ "$pp6" = 1 ]; then
