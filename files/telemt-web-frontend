@@ -1,13 +1,13 @@
 #!/bin/sh
 # Telemt WEB managed frontend helper.
-# LAB-3: dedicated HAProxy mode. UCI remains the source of truth.
+# WEB, MTProto and shared SNI modes. UCI remains the source of truth.
 
 . /lib/functions.sh
 
 HAPROXY_BIN=/usr/sbin/haproxy
 HAPROXY_CFG=/etc/haproxy.cfg
 HAPROXY_BACKUP=/etc/haproxy.cfg.telemt-backup
-RUNTIME_PEM=/var/etc/telemt-haproxy.pem
+RUNTIME_PEM=/etc/telemt-haproxy.pem
 LOCKDIR=/tmp/telemt-web-haproxy.lock
 MARKER='# TELEMT-MANAGED-HAPROXY v1'
 
@@ -31,6 +31,22 @@ load_config() {
     config_get web_ip web_listener ip '127.0.0.1'
     config_get web_port web_listener port '27453'
 
+    config_get routing web haproxy_route web
+    config_get pp web haproxy_proxy_version v2
+    config_get sites web haproxy_sites ''
+    config_get fallback web haproxy_unknown reject
+    config_get mt_name general domain google.com
+    config_get mt_port general port 8443
+    config_get mt_mode general mode tls
+    config_get public_port general public_port ''
+    config_get mt_ip general listen_ipv4_addr 0.0.0.0
+    config_get_bool v4 general listen_ipv4 1
+    config_get_bool v6 general listen_ipv6 0
+    config_get_bool mt_fw general auto_fw 0
+    config_get_bool mt_pp general proxy_protocol_ipv4 0
+    config_get mt_trust general proxy_protocol_trusted_cidrs ''
+    config_get source web_listener client_ip_source x_forwarded_for
+    web_names=''
     web_hosts=''
     web_host_count=0
     web_host_error=0
@@ -41,12 +57,13 @@ load_config() {
         config_get_bool en "$s" enabled 1
         [ "$en" -eq 1 ] || return 0
         config_get host "$s" host ''
-        if ! echo "$host" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || ! echo "$host" | grep -q '\.'; then
+        if ! valid_name "$host"; then
             printf "ERROR: enabled WEB vhost '%s' has invalid FQDN '%s'\n" "$s" "$host" >&2
             web_host_error=1
             return 0
         fi
         host=$(echo "$host" | tr 'A-Z' 'a-z')
+        web_names="$web_names $host"
         web_hosts="${web_hosts} ${host} ${host}:443"
         web_host_count=$((web_host_count + 1))
     }
@@ -61,11 +78,61 @@ load_config() {
 
 require_haproxy_ssl() {
     [ -x "$HAPROXY_BIN" ] || die "SSL-capable OpenWrt package 'haproxy' is not installed"
+    [ "$routing" != fake ] || return 0
     "$HAPROXY_BIN" -vv 2>/dev/null | grep -q 'Built with OpenSSL version' || \
         die "HAProxy has no OpenSSL support; haproxy-nossl cannot terminate WEB TLS"
 }
 
+valid_name() {
+    case "$1" in ''|*[!a-zA-Z0-9.-]*) return 1;; esac
+    [ "${#1}" -le 253 ] && printf '%s' "$1" | grep -Eq '^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$'
+}
+
+port_ok() {
+    case "$1" in ''|0*|*[!0-9]*|??????*|443) return 1;; esac
+    [ "$1" -le 65535 ]
+}
+
 validate_frontend_config() {
+    [ "$tls_terminator" = haproxy ] || die 'Select HAProxy first'
+    case "$haproxy_bind" in *[!0-9A-Fa-f:.\[\]]*) die 'Invalid bind';; esac
+    printf '%s' "$haproxy_bind" | grep -Eq '^:443$|^([0-9]{1,3}\.){3}[0-9]{1,3}:443$|^\[[0-9A-Fa-f:]+\]:443$' || die 'Use TCP/443'
+    case "$routing" in web|shared|fake) ;; *) die 'Invalid routing mode';; esac
+    if [ "$routing" != web ]; then
+        valid_name "$mt_name" || die 'Invalid FakeTLS SNI'
+        mt_name=$(printf '%s' "$mt_name" | tr A-Z a-z)
+        case "$mt_mode" in tls|all) ;; *) die 'Enable FakeTLS';; esac
+        port_ok "$mt_port" || die 'Invalid private MTProto port'
+        [ "$v4:$mt_ip:$v6:$mt_pp:$mt_fw:$public_port" = '1:127.0.0.1:0:1:0:443' ] &&
+            [ "$mt_trust" = '127.0.0.1/32' ] ||
+            die 'Apply the loopback preset first (IPv4 only, PROXY from 127.0.0.1/32, no direct WAN rule, public port 443)'
+        case "$pp" in v1) send=send-proxy;; v2) send=send-proxy-v2;; *) die 'Invalid PROXY version';; esac
+        if [ "$routing" = fake ]; then
+            [ "$web_enabled" = 0 ] || die 'Disable WEB for FakeTLS only'
+            web_names=''
+        else
+            [ "$mt_port" != "$web_port" ] || die 'Backend ports overlap'
+            case "$web_names " in *" $mt_name "*) die 'WEB and FakeTLS SNI overlap';; esac
+        fi
+        case "$sites" in *[!a-zA-Z0-9.:' '-]*) die 'Invalid HTTPS routes';; esac
+        sites=$(printf '%s' "$sites" | tr A-Z a-z)
+        local entry name port seen="$web_names $mt_name " count=0
+        for entry in $sites; do
+            name=${entry%:*}
+            port=${entry##*:}
+            valid_name "$name" && port_ok "$port" || die 'Expected name:port for local HTTPS'
+            case "$seen" in *" $name "*) die 'Duplicate SNI';; esac
+            seen="$seen$name "
+            [ "$port" != "$mt_port" ] && [ "$port" != "$web_port" ] || die 'HTTPS route overlaps a backend'
+            count=$((count+1))
+            [ "$count" -le 16 ] || die 'Too many sites'
+        done
+        case "$fallback" in reject) ;; first) [ "$count" -gt 0 ] || die 'No fallback HTTPS site';; *) die 'Invalid fallback';; esac
+        [ "$routing" != fake ] || return 0
+    fi
+    [ "$source" = x_forwarded_for ] || die 'Use X-Forwarded-For for WEB'
+    port_ok "$web_port" || die 'Invalid private WEB port'
+    case "$haproxy_cert$haproxy_key" in *[!a-zA-Z0-9._/@+-]*) die 'Invalid certificate path';; esac
     [ "$web_enabled" -eq 1 ] || die 'telemt.web.enabled must be 1'
     [ "$tls_terminator" = 'haproxy' ] || die "telemt.web.tls_terminator must be 'haproxy'"
     [ "$web_listener_enabled" -eq 1 ] || die 'WEB backend listener is disabled'
@@ -105,6 +172,7 @@ check_bind_conflict() {
 prepare_pem() {
     local out="$1"
     umask 077
+    [ "$routing" != fake ] || return 0
     if [ -n "$haproxy_key" ]; then
         cat "$haproxy_cert" "$haproxy_key" > "$out" || return 1
     else
@@ -123,6 +191,7 @@ $MARKER
 
 global
     maxconn 4096
+    stats socket /var/run/telemt-haproxy.stats mode 600 level user
 
 defaults
     mode http
@@ -132,9 +201,58 @@ defaults
     timeout tunnel 65s
     timeout check 5s
 
+EOF
+    local web_bind="$haproxy_bind" entry n=0
+    if [ "$routing" != web ]; then
+        cat >> "$out" <<EOF
+frontend telemt_tls
+    mode tcp
+    timeout client 1h
+    bind $haproxy_bind
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req.ssl_hello_type 1 }
+    tcp-request content reject if WAIT_END
+    use_backend telemt_mt if { req.ssl_sni -i $mt_name }
+EOF
+        if [ "$routing" = shared ]; then
+            echo "    use_backend telemt_local_tls if { req.ssl_sni -i$web_names }" >> "$out"
+        fi
+        for entry in $sites; do
+            n=$((n+1))
+            echo "    use_backend telemt_site_$n if { req.ssl_sni -i ${entry%:*} }" >> "$out"
+        done
+        [ "$fallback" != first ] || echo '    default_backend telemt_site_1' >> "$out"
+        cat >> "$out" <<EOF
+
+backend telemt_mt
+    mode tcp
+    timeout server 1h
+    server mt 127.0.0.1:$mt_port $send
+EOF
+        n=0
+        for entry in $sites; do
+            n=$((n+1))
+            cat >> "$out" <<EOF
+
+backend telemt_site_$n
+    mode tcp
+    server site 127.0.0.1:${entry##*:}
+EOF
+        done
+        if [ "$routing" = fake ]; then chmod 600 "$out"; return; fi
+        web_bind='unix@/var/run/telemt-web-tls.sock mode 600 accept-proxy'
+        cat >> "$out" <<EOF
+
+backend telemt_local_tls
+    mode tcp
+    server tls unix@/var/run/telemt-web-tls.sock send-proxy-v2
+EOF
+    fi
+    cat >> "$out" <<EOF
+
 frontend telemt_web_https
     mode http
-    bind ${haproxy_bind} ssl crt ${pem} alpn h2,http/1.1 ssl-min-ver TLSv1.2
+    bind $web_bind ssl crt ${pem} alpn h2,http/1.1 ssl-min-ver TLSv1.2
     acl telemt_web_host hdr(host) -i${web_hosts}
     use_backend telemt_web if telemt_web_host
 
@@ -179,7 +297,7 @@ remove_firewall_rule() {
 }
 
 reload_haproxy() {
-    [ -x /etc/init.d/haproxy ] || die '/etc/init.d/haproxy is missing'
+    [ -x /etc/init.d/haproxy ] || return 1
     /etc/init.d/haproxy enable >/dev/null 2>&1 || true
     if pidof haproxy >/dev/null 2>&1; then
         /etc/init.d/haproxy force_reload >/dev/null 2>&1 || return 1
@@ -203,7 +321,7 @@ cmd_render() {
     validate_frontend_config
     local tmp
     tmp=$(mktemp /tmp/telemt-haproxy-render.XXXXXX) || die 'mktemp failed'
-    render_cfg "$tmp" "$haproxy_cert" || { rm -f "$tmp"; die 'render failed'; }
+    render_cfg "$tmp" "$RUNTIME_PEM" || { rm -f "$tmp"; die 'render failed'; }
     cat "$tmp"
     rm -f "$tmp"
 }
@@ -234,9 +352,15 @@ cmd_apply() {
     check_bind_conflict
     acquire_lock
 
-    mkdir -p /var/etc || die 'cannot create /var/etc'
+    if [ -f "$HAPROXY_CFG" ] && ! grep -Fxq "$MARKER" "$HAPROXY_CFG"; then
+        [ "${1:-}" = takeover ] || die 'Existing external config. Review preview and explicitly confirm takeover.'
+        [ ! -e "$HAPROXY_BACKUP" ] || cmp -s "$HAPROXY_CFG" "$HAPROXY_BACKUP" ||
+            die 'Backup already exists and differs. Archive it manually or use External.'
+    fi
     local tmp_pem tmp_cfg rollback rollback_pem had_live=0 had_pem=0
-    tmp_pem="${RUNTIME_PEM}.tmp.$$"
+    [ ! -e "$RUNTIME_PEM" ] || grep -Fxq "$MARKER" "$HAPROXY_CFG" ||
+        die 'Reserved PEM path already exists. Review /etc/telemt-haproxy.pem first.'
+    tmp_pem=$(mktemp "${RUNTIME_PEM}.tmp.XXXXXX") || die "mktemp failed"
     tmp_cfg=$(mktemp /etc/.haproxy.cfg.telemt.XXXXXX) || die 'mktemp failed'
     rollback=$(mktemp /tmp/haproxy.cfg.rollback.XXXXXX) || { rm -f "$tmp_cfg"; die 'mktemp failed'; }
     rollback_pem=$(mktemp /tmp/telemt-haproxy.pem.rollback.XXXXXX) || { rm -f "$tmp_cfg" "$rollback"; die 'mktemp failed'; }
@@ -259,15 +383,23 @@ cmd_apply() {
         cp -p "$RUNTIME_PEM" "$rollback_pem" || { rm -f "$tmp_pem" "$tmp_cfg" "$rollback" "$rollback_pem"; die 'cannot back up runtime PEM'; }
     fi
 
-    mv -f "$tmp_pem" "$RUNTIME_PEM" || { rm -f "$tmp_cfg" "$rollback" "$rollback_pem"; die 'cannot install runtime PEM'; }
-    render_cfg "$tmp_cfg" "$RUNTIME_PEM" || { rm -f "$tmp_cfg" "$rollback" "$rollback_pem"; die 'render failed'; }
-    check_cfg "$tmp_cfg" || { rm -f "$tmp_cfg" "$rollback" "$rollback_pem"; die 'HAProxy rejected final managed configuration'; }
-    mv -f "$tmp_cfg" "$HAPROXY_CFG" || { rm -f "$rollback" "$rollback_pem"; die 'cannot install managed HAProxy config'; }
-    chmod 600 "$HAPROXY_CFG"
-
-    if ! install_firewall_rule || ! reload_haproxy; then
+    local had_rule=0
+    uci -q get firewall.telemt_web_https >/dev/null 2>&1 && had_rule=1
+    activate() {
+        if [ "$routing" != fake ]; then
+            mv -f "$tmp_pem" "$RUNTIME_PEM" || return 1
+        else
+            rm -f "$tmp_pem"
+        fi
+        render_cfg "$tmp_cfg" "$RUNTIME_PEM" && check_cfg "$tmp_cfg" &&
+            mv -f "$tmp_cfg" "$HAPROXY_CFG" && reload_haproxy || return 1
+        if [ "$haproxy_auto_fw" = 1 ]; then install_firewall_rule; else remove_firewall_rule; fi
+    }
+    if ! activate; then
         log 'Managed HAProxy activation failed; rolling back' >&2
-        remove_firewall_rule >/dev/null 2>&1 || true
+        rm -f "$tmp_pem" "$tmp_cfg"
+        if [ "$had_rule" = 0 ]; then remove_firewall_rule || true
+        else haproxy_auto_fw=1; install_firewall_rule || true; fi
         if [ "$had_live" -eq 1 ] && [ -s "$rollback" ]; then
             cp -p "$rollback" "$HAPROXY_CFG"
         else
@@ -278,22 +410,27 @@ cmd_apply() {
         else
             rm -f "$RUNTIME_PEM"
         fi
-        if [ "$had_live" -eq 1 ] && pidof haproxy >/dev/null 2>&1; then
-            /etc/init.d/haproxy force_reload >/dev/null 2>&1 || true
+        if [ "$had_live" -eq 1 ]; then
+            reload_haproxy || log 'Check HAProxy manually: rollback reload failed'
+        else
+            /etc/init.d/haproxy stop >/dev/null 2>&1 || true
         fi
         rm -f "$rollback" "$rollback_pem"
         die 'HAProxy apply failed and previous state was restored where possible'
     fi
 
     rm -f "$rollback" "$rollback_pem"
-    log "OK: managed HAProxy active on ${haproxy_bind} -> ${web_ip}:${web_port}"
+    [ "$routing" != fake ] || rm -f "$RUNTIME_PEM"
+    log "OK: managed HAProxy active on $haproxy_bind ($routing)"
     [ "$haproxy_auto_fw" -eq 1 ] && log 'OK: managed WAN TCP/443 firewall rule is active'
+    return 0
 }
 
 cmd_restore() {
     load_config
     require_haproxy_ssl
     acquire_lock
+    grep -Fxq "$MARKER" "$HAPROXY_CFG" || die "Live file is not managed"
     [ -f "$HAPROXY_BACKUP" ] || die "no backup found at $HAPROXY_BACKUP"
 
     local tmp
@@ -314,6 +451,30 @@ cmd_restore() {
 
 cmd_status() {
     load_config
+    printf 'Saved routing: %s\n' "$routing"
+    if [ "$routing" != web ]; then
+        printf 'FakeTLS: %s -> %s:%s (PROXY %s)\n' "$mt_name" "$mt_ip" "$mt_port" "$pp"
+        printf 'Local HTTPS: %s  Unknown SNI: %s\n' "$sites" "$fallback"
+    fi
+    if [ "$routing" != fake ]; then
+        printf 'WEB SNI:%s\n' "$web_names"
+        if command -v openssl >/dev/null && [ -f "$RUNTIME_PEM" ]; then
+            openssl x509 -in "$RUNTIME_PEM" -noout -enddate
+        else log 'Certificate dates unavailable (requires openssl-util and installed PEM)'; fi
+    fi
+    if command -v socat >/dev/null && [ -S /var/run/telemt-haproxy.stats ]; then
+        echo 'show stat' | socat -T 2 - UNIX-CONNECT:/var/run/telemt-haproxy.stats |
+            awk -F, '$1 ~ /^telemt_/ && $2=="BACKEND" {print $1, "current=" $5, "total=" $8, "errors=" $14, $18}'
+    else log 'Connection counters require socat and active managed config'; fi
+    local sockets
+    sockets=$(ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null)
+    show_listener() {
+        if [ -z "$sockets" ]; then log "$1 listener: unknown"
+        elif printf '%s\n' "$sockets" | awk -v addr="127.0.0.1:$2" '$4==addr {ok=1} END{exit !ok}'; then log "$1 loopback listener: present"
+        else log "$1 loopback listener: missing"; fi
+    }
+    [ "$routing" = web ] || show_listener MTProto "$mt_port"
+    [ "$routing" = fake ] || show_listener WEB "$web_port"
     printf 'Telemt managed HAProxy status\n'
     printf '  web_enabled: %s\n' "$web_enabled"
     printf '  tls_terminator: %s\n' "$tls_terminator"
@@ -335,13 +496,14 @@ cmd_status() {
 
 usage() {
     cat <<'EOF'
-Usage: telemt-web-frontend <status|render|check|apply|restore>
+Usage: telemt-web-frontend <status|render|check|apply|takeover|restore>
 
   status   Read current UCI/HAProxy state. No writes.
   render   Print the generated dedicated HAProxy config. No writes.
   check    Build a temporary PEM/config and validate with haproxy -c. No live writes.
   apply    With tls_terminator=haproxy and haproxy_managed=1, atomically own
            /etc/haproxy.cfg, keep one backup, manage optional WAN/443 rule, reload.
+  takeover Explicit first activation over an existing unmanaged file.
   restore  Restore the saved pre-Telemt HAProxy config and remove our firewall rule.
 EOF
 }
@@ -351,6 +513,7 @@ case "${1:-status}" in
     render) cmd_render ;;
     check) cmd_check ;;
     apply) cmd_apply ;;
+    takeover) cmd_apply takeover ;;
     restore) cmd_restore ;;
     *) usage; exit 2 ;;
 esac

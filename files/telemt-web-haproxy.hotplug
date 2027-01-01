@@ -13,7 +13,10 @@ config_get_bool web_enabled web enabled 0
 config_get tls_terminator web tls_terminator external
 config_get_bool haproxy_managed web haproxy_managed 0
 
+config_get route web haproxy_route web
+[ "$route" != fake ] || exit 0
 [ "$web_enabled" -eq 1 ] || exit 0
+grep -Fxq '# TELEMT-MANAGED-HAPROXY v1' /etc/haproxy.cfg || exit 0
 [ "$tls_terminator" = 'haproxy' ] || exit 0
 [ "$haproxy_managed" -eq 1 ] || exit 0
 [ -x /usr/libexec/telemt-web-frontend ] || exit 0
